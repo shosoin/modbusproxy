@@ -387,7 +387,7 @@ Wiring: `TX0` → adapter **RX**, `RX0` → adapter **TX**, common `GND`.
         IO15  [07] o   RS485   o [20]  RXD
         IO14  [06] o           o [21]  TXD
         IO12  [05] o           o [22]  GND
-        IO30  [04] o           o [23]  3V3
+         N/V  [04] o           o [23]  3V3
          IO4  [03] o           o [24]  GND
          IO2  [02] o           o [25]  5V
          GND  [01] o           o [26]  LINK
@@ -395,6 +395,9 @@ Wiring: `TX0` → adapter **RX**, `RX0` → adapter **TX**, common `GND`.
                |     ETH0 PORT     |
                +-------------------+
 ```
+
+> ℹ️ Indicative drawing. Pin 4 was labelled `IO30`, a GPIO that does not exist on the ESP32, and is **pending verification** against the board's silkscreen (marked `N/V`). For wiring, use the table above, which is by GPIO label.
+
 
 
 > ⚠️ **GOLDEN RULE OF ELECTRICAL SAFETY:** Never connect the USB-TTL adapter's 3V3 (or 5V) to the board: only TX, RX and GND. The board is powered exclusively through its 5 V input. Joining two power sources can damage your computer's USB port or the ESP32 regulator.

@@ -393,7 +393,7 @@ Conexiones: `TX0` → **RX** del adaptador, `RX0` → **TX** del adaptador, `GND
         IO15  [07] o   RS485   o [20]  RXD
         IO14  [06] o           o [21]  TXD
         IO12  [05] o           o [22]  GND
-        IO30  [04] o           o [23]  3V3
+         N/V  [04] o           o [23]  3V3
          IO4  [03] o           o [24]  GND
          IO2  [02] o           o [25]  5V
          GND  [01] o           o [26]  LINK
@@ -401,6 +401,9 @@ Conexiones: `TX0` → **RX** del adaptador, `RX0` → **TX** del adaptador, `GND
                |     ETH0 PORT     |
                +-------------------+
 ```
+
+> ℹ️ Dibujo orientativo. El pin 4 figuraba como `IO30`, un GPIO que no existe en el ESP32, y está **pendiente de verificar** con el serigrafiado de la placa (marcado `N/V`). Para cablear, usa la tabla de arriba, que va por etiqueta GPIO.
+
 
 > ⚠️ **REGLA DE ORO DE SEGURIDAD ELÉCTRICA:** No conectes nunca el 3V3 (ni el 5V) del adaptador USB-TTL a la placa: solo TX, RX y GND. La placa se alimenta exclusivamente por su entrada de 5 V. Unir dos fuentes de alimentación puede dañar el puerto USB del ordenador o el regulador del ESP32.
 
