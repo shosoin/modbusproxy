@@ -396,7 +396,7 @@ Wiring: `TX0` → adapter **RX**, `RX0` → adapter **TX**, common `GND`.
                +-------------------+
 ```
 
-> ℹ️ Drawing verified against the real board (v1.4, back side, RJ45 at the bottom). Pin 4, which was labelled `IO30` (a GPIO that does not exist on the ESP32), is **IO35**. The table above is by GPIO label and is the reference for wiring.
+> ℹ️ Drawing verified against the real board (v1.4, back side, RJ45 at the bottom). Pin 4, which was labelled `IO30` (a GPIO that does not exist on the ESP32), is **IO35**. On this board the silkscreen of some pins is hard to read: `IO35` (pin 4) and `IO36` (pin 8) were identified by elimination (IO33 already comes out on `485_EN`, and the module does not expose IO37/IO38). `IO35`, `IO36` and `IO39` are input-only with no internal pull-up; the firmware only uses `IO39`. The `EN` pins at positions 14 and 17 are both reset. The table above is by GPIO label and is the reference for wiring.
 
 
 

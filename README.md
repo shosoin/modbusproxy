@@ -402,7 +402,7 @@ Conexiones: `TX0` → **RX** del adaptador, `RX0` → **TX** del adaptador, `GND
                +-------------------+
 ```
 
-> ℹ️ Dibujo verificado sobre la placa real (v1.4, cara trasera, RJ45 abajo). El pin 4, que figuraba como `IO30` (un GPIO que no existe en el ESP32), es **IO35**. La tabla de arriba va por etiqueta GPIO y es la referencia para cablear.
+> ℹ️ Dibujo verificado sobre la placa real (v1.4, cara trasera, RJ45 abajo). El pin 4, que figuraba como `IO30` (un GPIO que no existe en el ESP32), es **IO35**. En esta placa la serigrafía de algunos pines es difícil de leer: `IO35` (pin 4) e `IO36` (pin 8) se han identificado por descarte (IO33 ya sale por `485_EN` y el módulo no expone IO37/IO38). `IO35`, `IO36` e `IO39` son solo entrada y no tienen pull-up interno; el firmware solo usa `IO39`. Los pines `EN` de los pines 14 y 17 son ambos el reset. La tabla de arriba va por etiqueta GPIO y es la referencia para cablear.
 
 
 > ⚠️ **REGLA DE ORO DE SEGURIDAD ELÉCTRICA:** No conectes nunca el 3V3 (ni el 5V) del adaptador USB-TTL a la placa: solo TX, RX y GND. La placa se alimenta exclusivamente por su entrada de 5 V. Unir dos fuentes de alimentación puede dañar el puerto USB del ordenador o el regulador del ESP32.
