@@ -342,25 +342,37 @@ In its idle state (`MENU_IDLE`), the SH1106 OLED displays the proxy's local IP, 
 
 To orient yourself physically on the board: look at the WT32-ETH01 module from the top with the **RJ45 network connector facing right**. **Pin 1 (EN)** is the first from the top left, going straight down to **Pin 10**. **Pin 11** starts at the bottom right and goes up to **Pin 20** (top right).
 
-| Physical Pin # | Label (Silk) | Target Component | Connection Type / Required Resistor |
-| --- | --- | --- | --- |
-| **2** | `CFG (IO32)` | OLED Display — **SCL** pin | I2C synchronous clock line |
-| **3** | `485_EN (IO33)` | OLED Display — **SDA** pin | I2C bidirectional data line |
-| **6** | `GND` | Common Ground (OLED, Keypad, USB) | **Unified circuit ground point** |
-| **7** | `3V3` | **Serial USB-TTL Adapter ONLY** | **⚠️ CAUTION!** Exclusive power injection for cable flashing only. |
-| **9** | `5V` | **Main Power Supply Line** | DC current input (VCC) for operation inside enclosure. |
-| **12** | `IO39` | Physical Button — **MINUS (-)** | **⚠️ REQUIRES EXTERNAL PULL-UP RESISTOR to 3V3** (Input Only pin). |
-| **14** | `IO15` | Physical Button — **PLUS (+)** | Configured with software internal Pull-Up. |
-| **15** | `IO14` | Physical Button — **BACK** | Configured with software internal Pull-Up. |
-| **18** | `IO4` | Physical Button — **OK** | Configured with software internal Pull-Up. |
-| **1** | `EN` | Physical Button — **Reset** | Connect to GND to reset. |
+![Wiring schematic](docs/wiring-schematic.png)
 
-### 💾 Special Flashing Pins (Debug Serial Port)
+*Full schematic: [`docs/wiring-schematic.svg`](docs/wiring-schematic.svg). Pins are identified by their silkscreen label (GPIO).*
 
-For initial firmware upload or emergency recovery using an external cable programmer (e.g. CH341T), the crossed serial lines are mapped on the transceiver pads:
+| Label (Silk) | Target Component | Connection Type / Required Resistor |
+| --- | --- | --- |
+| `5V` | **Main Power Supply Line** | 5 V DC input (≥ 1 A). The only power input, also while flashing. |
+| `GND` | Common Ground (supply, OLED, buttons, USB-TTL) | **Unified circuit ground point** |
+| `3V3` | OLED Display — **VCC** and IO39 pull-up | Board regulator output. **Not** connected to the USB-TTL adapter's 3V3. |
+| `CFG (IO32)` | OLED Display — **SCL** pin | I2C synchronous clock line |
+| `485_EN (IO33)` | OLED Display — **SDA** pin | I2C bidirectional data line |
+| `IO4` | Physical Button — **OK** | Software internal Pull-Up; other end to GND. |
+| `IO14` | Physical Button — **BACK** | Software internal Pull-Up; other end to GND. |
+| `IO15` | Physical Button — **PLUS (+)** | Software internal Pull-Up; other end to GND. |
+| `IO39` | Physical Button — **MINUS (-)** | **⚠️ REQUIRES EXTERNAL PULL-UP RESISTOR (10 kΩ) to 3V3** (Input Only pin). |
+| `EN` | Physical Button — **Reset** | Connect to GND to reset. |
+| `IO0` | Physical Button — **BOOT** | To GND only while flashing over USB-TTL. |
 
-* **Pin `TX0` (Transmit):** Connect to the **RX** pin of the USB-TTL programmer.
-* **Pin `RX0` (Receive):** Connect to the **TX** pin of the USB-TTL programmer.
+### 💾 Emergency Flashing over USB-TTL (Debug Serial Port)
+
+The WT32-ETH01 **has no USB port or USB-serial chip**, so cable flashing needs an external USB-TTL adapter (e.g. CH341T or CP2102). It is **not needed in normal use**: updates are done via OTA or the web Firmware tab, and first-time configuration via the WiFi portal. The cable is only an **emergency rescue** (first flash or a hung board).
+
+Design decisions:
+
+* **3-pin USB-TTL connector:** `TX0`, `RX0` and `GND`. The adapter's 3V3 and 5V are **not** wired.
+* **The board is always powered through its 5 V input**, also while flashing. Flashing therefore requires the 5 V supply and the USB-TTL adapter both connected.
+* **Physical BOOT button** between `IO0` and `GND` (a pushbutton on the breadboard in the prototype).
+
+Wiring: `TX0` → adapter **RX**, `RX0` → adapter **TX**, common `GND`.
+
+**Procedure:** hold BOOT, press and release RESET, release BOOT, flash, then press RESET again to boot.
 
 ```
                +-------------------+
@@ -384,7 +396,8 @@ For initial firmware upload or emergency recovery using an external cable progra
                +-------------------+
 ```
 
-> ⚠️ **GOLDEN RULE OF ELECTRICAL SAFETY:** Never connect the 5V working supply (Pin 9) and the 3.3V serial programmer supply (Pin 7) simultaneously. Breaking this rule will cause a back-current that can permanently damage your computer's USB port isolation or blow the ESP32's regulator.
+
+> ⚠️ **GOLDEN RULE OF ELECTRICAL SAFETY:** Never connect the USB-TTL adapter's 3V3 (or 5V) to the board: only TX, RX and GND. The board is powered exclusively through its 5 V input. Joining two power sources can damage your computer's USB port or the ESP32 regulator.
 
 ---
 

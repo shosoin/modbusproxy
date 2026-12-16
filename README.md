@@ -348,29 +348,40 @@ En su estado en reposo (`MENU_IDLE`), el OLED SH1106 muestra la IP local del pro
 
 Para orientarse físicamente en la placa base: mirar el módulo WT32-ETH01 por la cara superior con el conector de red **RJ45 hacia la derecha**. El **Pin 1 (EN)** es el primero de arriba a la izquierda, bajando en línea recta hasta el **Pin 10**. El **Pin 11** comienza abajo a la derecha y sube en vertical hasta el **Pin 20** (arriba a la derecha).
 
-| Nº Pin Físico | Etiqueta (Silk) | Componente Destino | Tipo de Conexión / Resistencia Requerida |
-| --- | --- | --- | --- |
-| **2** | `CFG (IO32)` | Pantalla OLED — Pin **SCL** | Línea de reloj síncrono I2C |
-| **3** | `485_EN (IO33)` | Pantalla OLED — Pin **SDA** | Línea de datos bidireccional I2C |
-| **6** | `GND` | Masa Común (OLED, Teclado, USB) | **Punto de tierra unificado del circuito** |
-| **7** | `3V3` | **SÓLO Adaptador Serial USB-TTL** | **¡PRECAUCIÓN!** Inyección de energía exclusiva de flasheo por cable. |
-| **9** | `5V` | **Línea de Alimentación Definitiva** | Entrada de corriente continua (VCC) para el funcionamiento en caja. |
-| **12** | `IO39` | Pulsador Físico — **Botón MENOS (-)** | **⚠️ REQUIERE RESISTENCIA EXTERNA PULL-UP a 3V3** (Pin *Input Only*). |
-| **14** | `IO15` | Pulsador Físico — **Botón MÁS (+)** | Configurado con Pull-Up interno por Software. |
-| **15** | `IO14` | Pulsador Físico — **Botón BACK** | Configurado con Pull-Up interno por Software. |
-| **18** | `IO4` | Pulsador Físico — **Botón OK** | Configurado con Pull-Up interno por Software. |
-| **1** | `EN` | Pulsador Físico — **Botón Reset** | conexion a gnd para resetear . |
-| **18** | `IO4` | Pulsador Físico — **Botón OK** | Configurado con Pull-Up interno por Software. |
+![Esquema de conexiones](docs/wiring-schematic.png)
 
+*Esquema completo: [`docs/wiring-schematic.svg`](docs/wiring-schematic.svg). Los pines se identifican por la etiqueta serigrafiada (GPIO).*
 
-### 💾 Pines Especiales de Flasheo (Puerto Serie de Depuración)
+| Etiqueta (Silk) | Componente Destino | Tipo de Conexión / Resistencia Requerida |
+| --- | --- | --- |
+| `5V` | **Línea de Alimentación Definitiva** | Entrada de 5 V DC (≥ 1 A). Única entrada de alimentación, también al flashear. |
+| `GND` | Masa Común (fuente, OLED, botones, USB-TTL) | **Punto de tierra unificado del circuito** |
+| `3V3` | Pantalla OLED — **VCC** y pull-up de IO39 | Salida del regulador de la placa. **No** se conecta al 3V3 del USB-TTL. |
+| `CFG (IO32)` | Pantalla OLED — Pin **SCL** | Línea de reloj síncrono I2C |
+| `485_EN (IO33)` | Pantalla OLED — Pin **SDA** | Línea de datos bidireccional I2C |
+| `IO4` | Pulsador Físico — **Botón OK** | Pull-Up interno por software; el otro extremo a GND. |
+| `IO14` | Pulsador Físico — **Botón BACK** | Pull-Up interno por software; el otro extremo a GND. |
+| `IO15` | Pulsador Físico — **Botón MÁS (+)** | Pull-Up interno por software; el otro extremo a GND. |
+| `IO39` | Pulsador Físico — **Botón MENOS (-)** | **⚠️ REQUIERE RESISTENCIA EXTERNA PULL-UP (10 kΩ) a 3V3** (pin *Input Only*). |
+| `EN` | Pulsador Físico — **Reset** | Conectar a GND para resetear. |
+| `IO0` | Pulsador Físico — **BOOT** | A GND solo para flashear por USB-TTL. |
 
-Para la carga inicial del firmware o recuperación de emergencia usando un programador externo por cable (ej: CH341T), las líneas serie cruzadas se mapean en los pads del transceptor:
+### 💾 Flasheo de emergencia por USB-TTL (Puerto Serie de Depuración)
 
-* **Pin `TX0` (Transmisión):** Conectar al pin **RX** del programador USB-TTL.
-* **Pin `RX0` (Recepción):** Conectar al pin **TX** del programador USB-TTL.
+La WT32-ETH01 **no tiene USB ni chip USB-serie**, por eso la carga por cable necesita un adaptador USB-TTL externo (ej: CH341T o CP2102). En uso normal **no hace falta**: las actualizaciones se hacen por OTA o desde la pestaña Firmware de la web, y la configuración inicial por el portal WiFi. El cable queda solo como **rescate de emergencia** (primera carga o placa colgada).
 
-+-------------------+
+Decisiones de diseño:
+
+* **Conector USB-TTL de 3 pines:** `TX0`, `RX0` y `GND`. **No** se cablean el 3V3 ni el 5V del adaptador.
+* **La placa se alimenta siempre por su entrada de 5 V**, también al flashear. Para programar hacen falta, por tanto, la alimentación de 5 V y el USB-TTL conectados.
+* **Botón BOOT físico** entre `IO0` y `GND` (en el prototipo, un pulsador en la protoboard).
+
+Conexiones: `TX0` → **RX** del adaptador, `RX0` → **TX** del adaptador, `GND` común.
+
+**Procedimiento:** mantener BOOT pulsado, pulsar y soltar RESET, soltar BOOT, flashear, y volver a pulsar RESET para arrancar.
+
+```
+               +-------------------+
                |   WIFI ANTENNA    |
                +-------------------+
          TX0  [13] o           o [14]  EN
@@ -389,7 +400,9 @@ Para la carga inicial del firmware o recuperación de emergencia usando un progr
                +-------------------+
                |     ETH0 PORT     |
                +-------------------+
-> ⚠️ **REGLA DE ORO DE SEGURIDAD ELÉCTRICA:** Jamás se deben conectar simultáneamente la alimentación de 5V de trabajo (Pin 9) y la alimentación de 3.3V del programador serie (Pin 7). Romper esta norma provocará un retorno de corriente que puede dañar de forma permanente el aislamiento del puerto USB de tu ordenador o fundir el regulador del ESP32.
+```
+
+> ⚠️ **REGLA DE ORO DE SEGURIDAD ELÉCTRICA:** No conectes nunca el 3V3 (ni el 5V) del adaptador USB-TTL a la placa: solo TX, RX y GND. La placa se alimenta exclusivamente por su entrada de 5 V. Unir dos fuentes de alimentación puede dañar el puerto USB del ordenador o el regulador del ESP32.
 
 ---
 
