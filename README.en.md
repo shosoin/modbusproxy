@@ -340,7 +340,7 @@ In its idle state (`MENU_IDLE`), the SH1106 OLED displays the proxy's local IP, 
 
 ## 🛠️ Hardware Mapping and Pin Layout (WT32-ETH01)
 
-To orient yourself physically on the board: look at the WT32-ETH01 module from the top with the **RJ45 network connector facing right**. **Pin 1 (EN)** is the first from the top left, going straight down to **Pin 10**. **Pin 11** starts at the bottom right and goes up to **Pin 20** (top right).
+To orient yourself physically on the board: look at the WT32-ETH01 module from its **back side** (the one without components, silkscreened `ESP32-ETH01 v1.4`), with the **RJ45 network connector at the bottom**. Pins are numbered as in the drawing below: the **left column** runs bottom to top, from **Pin 1 (GND)** to **Pin 13 (TX0)**, and the **right column** top to bottom, from **Pin 14 (EN)** to **Pin 26 (LINK)**. The left column holds the programming connector (`TX0`, `RX0`, `IO0`, `GND`) and the button pins; the right column holds power (`5V`, `3V3`, `GND`) and the OLED I2C (`CFG`/IO32 and `485_EN`/IO33).
 
 ![Wiring schematic](docs/wiring-schematic.png)
 
@@ -387,7 +387,7 @@ Wiring: `TX0` → adapter **RX**, `RX0` → adapter **TX**, common `GND`.
         IO15  [07] o   RS485   o [20]  RXD
         IO14  [06] o           o [21]  TXD
         IO12  [05] o           o [22]  GND
-         N/V  [04] o           o [23]  3V3
+        IO35  [04] o           o [23]  3V3
          IO4  [03] o           o [24]  GND
          IO2  [02] o           o [25]  5V
          GND  [01] o           o [26]  LINK
@@ -396,7 +396,7 @@ Wiring: `TX0` → adapter **RX**, `RX0` → adapter **TX**, common `GND`.
                +-------------------+
 ```
 
-> ℹ️ Indicative drawing. Pin 4 was labelled `IO30`, a GPIO that does not exist on the ESP32, and is **pending verification** against the board's silkscreen (marked `N/V`). For wiring, use the table above, which is by GPIO label.
+> ℹ️ Drawing verified against the real board (v1.4, back side, RJ45 at the bottom). Pin 4, which was labelled `IO30` (a GPIO that does not exist on the ESP32), is **IO35**. The table above is by GPIO label and is the reference for wiring.
 
 
 

@@ -346,7 +346,7 @@ En su estado en reposo (`MENU_IDLE`), el OLED SH1106 muestra la IP local del pro
 
 ## 🛠️ Mapeo de Hardware y Distribución de Pines (WT32-ETH01)
 
-Para orientarse físicamente en la placa base: mirar el módulo WT32-ETH01 por la cara superior con el conector de red **RJ45 hacia la derecha**. El **Pin 1 (EN)** es el primero de arriba a la izquierda, bajando en línea recta hasta el **Pin 10**. El **Pin 11** comienza abajo a la derecha y sube en vertical hasta el **Pin 20** (arriba a la derecha).
+Para orientarse físicamente en la placa base: mirar el módulo WT32-ETH01 por su **cara trasera** (la que no lleva componentes y tiene serigrafiado `ESP32-ETH01 v1.4`), con el conector de red **RJ45 abajo**. Los pines se numeran como en el dibujo de más abajo: la **columna izquierda** va de abajo arriba, del **Pin 1 (GND)** al **Pin 13 (TX0)**, y la **columna derecha** de arriba abajo, del **Pin 14 (EN)** al **Pin 26 (LINK)**. En la columna izquierda están el conector de programación (`TX0`, `RX0`, `IO0`, `GND`) y los pines de los botones; en la derecha, la alimentación (`5V`, `3V3`, `GND`) y el I2C del OLED (`CFG`/IO32 y `485_EN`/IO33).
 
 ![Esquema de conexiones](docs/wiring-schematic.png)
 
@@ -393,7 +393,7 @@ Conexiones: `TX0` → **RX** del adaptador, `RX0` → **TX** del adaptador, `GND
         IO15  [07] o   RS485   o [20]  RXD
         IO14  [06] o           o [21]  TXD
         IO12  [05] o           o [22]  GND
-         N/V  [04] o           o [23]  3V3
+        IO35  [04] o           o [23]  3V3
          IO4  [03] o           o [24]  GND
          IO2  [02] o           o [25]  5V
          GND  [01] o           o [26]  LINK
@@ -402,7 +402,7 @@ Conexiones: `TX0` → **RX** del adaptador, `RX0` → **TX** del adaptador, `GND
                +-------------------+
 ```
 
-> ℹ️ Dibujo orientativo. El pin 4 figuraba como `IO30`, un GPIO que no existe en el ESP32, y está **pendiente de verificar** con el serigrafiado de la placa (marcado `N/V`). Para cablear, usa la tabla de arriba, que va por etiqueta GPIO.
+> ℹ️ Dibujo verificado sobre la placa real (v1.4, cara trasera, RJ45 abajo). El pin 4, que figuraba como `IO30` (un GPIO que no existe en el ESP32), es **IO35**. La tabla de arriba va por etiqueta GPIO y es la referencia para cablear.
 
 
 > ⚠️ **REGLA DE ORO DE SEGURIDAD ELÉCTRICA:** No conectes nunca el 3V3 (ni el 5V) del adaptador USB-TTL a la placa: solo TX, RX y GND. La placa se alimenta exclusivamente por su entrada de 5 V. Unir dos fuentes de alimentación puede dañar el puerto USB del ordenador o el regulador del ESP32.
