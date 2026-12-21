@@ -25,7 +25,7 @@ def detect_serial_port():
             # Solo puertos USB — excluir /dev/ttyS* (puertos serie de sistema)
             if (port.startswith("/dev/ttyUSB")   # Linux USB-serial (CH340, CP2102...)
                     or port.startswith("/dev/ttyACM")  # Linux USB-CDC (Arduino Nano, etc.)
-                    or port.startswith("/dev/cu.")     # macOS
+                    or port.startswith("/dev/cu.usb")     # macOS
                     or (len(port) >= 4 and port[:3].upper() == "COM")):  # Windows
                 return port
     except Exception:
