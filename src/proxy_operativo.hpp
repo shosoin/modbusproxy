@@ -1382,7 +1382,7 @@ void handleApiStatus() {
 // ====================================================================
 // PÁGINA WEB: LOG DE TRANSACCIONES MODBUS
 // ====================================================================
-void handleWebLog() {
+/* void handleWebLog() {
     String html = "<!DOCTYPE html><html lang='";
     html += L->html_lang;
     html += "'><head><meta charset='UTF-8'>";
@@ -1576,6 +1576,276 @@ void handleWebLogCsv() {
     webServer.sendHeader("Content-Disposition", "attachment; filename=modbus_log.csv");
     webServer.send(200, "text/csv", csv);
 }
+ */
+
+static const int LOG_PER_PAGE = 25;
+static ModbusTransaction logPageBuf[LOG_PER_PAGE];   // solo lo usa el hilo del WebServer
+
+// Indice real en el buffer circular para la fila n (0 = la mas reciente)
+static inline int logIndex(int head, int n) {
+    return ((head - 1 - n) % MAX_TX_LOG + MAX_TX_LOG) % MAX_TX_LOG;
+}
+
+// Anade al String 'out' una fila <tr> (mismo aspecto que antes)
+static void appendLogRow(String &out, const ModbusTransaction &t, int num) {
+    String funcStr;
+    switch (t.funcCode) {
+        case 0x01: funcStr = "01 ReadCoils";   break;
+        case 0x02: funcStr = "02 ReadDI";      break;
+        case 0x03: funcStr = "03 ReadHR";      break;
+        case 0x04: funcStr = "04 ReadIR";      break;
+        case 0x05: funcStr = "05 WriteCoil";   break;
+        case 0x06: funcStr = "06 WriteReg";    break;
+        case 0x0F: funcStr = "15 WriteCoils";  break;
+        case 0x10: funcStr = "16 WriteRegs";   break;
+        default: {
+            char tmp[8];
+            snprintf(tmp, sizeof(tmp), "0x%02X", t.funcCode);
+            funcStr = String(tmp);
+        }
+    }
+
+    String reqBadge = t.requestOk
+        ? "<span class='badge-ok'>OK</span>"
+        : "<span class='badge-err'>MALFORMED</span>";
+
+    String resBadge;
+    if (!t.responseOk) {
+        resBadge = "<span class='badge-err'>NO RESP</span>";
+    } else if (t.errorCode != 0) {
+        char tmp[20];
+        snprintf(tmp, sizeof(tmp), "EXC 0x%02X", t.errorCode);
+        resBadge = "<span class='badge-warn'>" + String(tmp) + "</span>";
+    } else {
+        resBadge = "<span class='badge-ok'>OK</span>";
+    }
+
+    String excStr;
+    if (t.errorCode != 0) {
+        char tmp[8];
+        snprintf(tmp, sizeof(tmp), "0x%02X", t.errorCode);
+        excStr = "<span style='color:#f5b8b8;font-family:monospace;'>" + String(tmp) + "</span>";
+    } else {
+        excStr = "<span style='color:#555;'>-</span>";
+    }
+
+    out += "<tr>";
+    out += "<td style='color:#555;'>" + String(num) + "</td>";
+    out += "<td>" + String(t.timestamp) + "s</td>";
+    out += "<td>" + String(t.clientIP) + "</td>";
+    out += "<td>" + String(t.destIP) + ":502</td>";
+    out += "<td style='text-align:center;'>" + String(t.unitID) + "</td>";
+    out += "<td class='fc'>" + funcStr + "</td>";
+    out += "<td style='text-align:center;font-family:monospace;'>" + String(t.regAddress) + "</td>";
+    out += "<td style='text-align:center;'>" + String(t.regCount) + "</td>";
+    out += "<td style='text-align:center;'>" + reqBadge + "</td>";
+    out += "<td style='text-align:center;'>" + resBadge + "</td>";
+    out += "<td style='text-align:center;'>" + excStr + "</td>";
+    out += "<td class='mono'>" + String(t.reqHex) + "</td>";
+    out += "<td class='mono'>" + String(t.resHex) + "</td>";
+    out += "</tr>";
+}
+
+// Barra de navegacion « 1 / N »
+static void sendLogNav(int page, int pages) {
+    String nav = "<div style='text-align:center;margin:10px 0;'>";
+    if (page > 0)
+        nav += "<a href='/log?p=" + String(page - 1) + "' class='btn btn-blue'>&laquo;</a> ";
+    nav += "<span class='info'>" + String(page + 1) + " / " + String(pages) + "</span> ";
+    if (page < pages - 1)
+        nav += "<a href='/log?p=" + String(page + 1) + "' class='btn btn-blue'>&raquo;</a>";
+    nav += "</div>";
+    webServer.sendContent(nav);
+}
+
+void handleWebLog() {
+    // ---- 1. Copiar SOLO la pagina pedida bajo el mutex ----
+    int page  = webServer.hasArg("p") ? webServer.arg("p").toInt() : 0;
+    int total = 0, pages = 1, from = 0, n = 0;
+    bool ok = false;
+
+    if (xSemaphoreTake(txLogMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
+        ok    = true;
+        total = txLogCount;
+        int head = txLogHead;
+        pages = max(1, (total + LOG_PER_PAGE - 1) / LOG_PER_PAGE);
+        page  = constrain(page, 0, pages - 1);
+        from  = page * LOG_PER_PAGE;
+        n     = min(LOG_PER_PAGE, max(0, total - from));
+        for (int i = 0; i < n; i++) logPageBuf[i] = txLog[logIndex(head, from + i)];
+        xSemaphoreGive(txLogMutex);
+    }
+
+    // ---- 2. Enviar la respuesta por trozos (sin String gigante) ----
+    webServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    webServer.send(200, "text/html", "");
+
+    String html;
+    html.reserve(3200);
+    html  = "<!DOCTYPE html><html lang='";
+    html += L->html_lang;
+    html += "'><head><meta charset='UTF-8'>";
+    html += "<meta name='viewport' content='width=device-width, initial-scale=1.0'>";
+    html += "<meta http-equiv='refresh' content='30'>";
+    html += "<title>";
+    html += L->log_title;
+    html += "</title>";
+    html += "<style>";
+    html += "*{box-sizing:border-box;}";
+    html += "body{background:#121212;color:#e0e0e0;font-family:'Segoe UI',sans-serif;margin:0;padding:0;}";
+    html += ".wrap{max-width:1400px;margin:20px auto;padding:0 12px;}";
+    html += "h1{color:#4da6ff;border-bottom:1px solid #333;padding-bottom:8px;margin-top:0;}";
+    html += ".toolbar{display:flex;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap;}";
+    html += ".btn{display:inline-block;padding:7px 16px;border-radius:5px;text-decoration:none;";
+    html += "font-size:13px;font-weight:600;cursor:pointer;border:none;}";
+    html += ".btn-blue{background:#4da6ff;color:#000;}.btn-blue:hover{background:#3390ee;}";
+    html += ".badge-ok{background:#155724;color:#a3e8b0;padding:3px 8px;border-radius:4px;";
+    html += "font-size:12px;font-weight:700;}";
+    html += ".badge-err{background:#4a1010;color:#f5b8b8;padding:3px 8px;border-radius:4px;";
+    html += "font-size:12px;font-weight:700;}";
+    html += ".badge-warn{background:#3d2f00;color:#ffe082;padding:3px 8px;border-radius:4px;";
+    html += "font-size:12px;font-weight:700;}";
+    html += "table{width:100%;border-collapse:collapse;font-size:12px;}";
+    html += "th,td{border:1px solid #2a2a2a;padding:6px 8px;text-align:left;vertical-align:top;}";
+    html += "th{background:#1a1a2e;color:#4da6ff;white-space:nowrap;position:sticky;top:50px;z-index:10;}";
+    html += "tr:nth-child(even){background:#1a1a1a;}tr:hover{background:#1e2a3a;}";
+    html += ".mono{font-family:monospace;font-size:11px;word-break:break-all;color:#a0ffa0;}";
+    html += ".fc{font-family:monospace;font-weight:700;color:#ffd700;}";
+    html += ".info{color:#888;font-size:13px;}";
+    html += "</style></head><body>";
+    html += buildNavBar("log");
+    html += "<div class='wrap'><h1>";
+    html += L->log_h1;
+    html += "</h1>";
+    webServer.sendContent(html);
+    html = "";
+
+    // Toolbar
+    html += "<div class='toolbar'>";
+    if (ok) {
+        html += "<span class='info'>";
+        html += L->log_entries;
+        html += "<strong>" + String(total) + " / " + String(MAX_TX_LOG) + "</strong></span>";
+    }
+    html += "<a href='/log.csv' class='btn btn-blue'>";
+    html += L->log_export_csv;
+    html += "</a><span class='info' style='margin-left:auto;'>";
+    html += L->log_autorefresh;
+    html += "</span></div>";
+    webServer.sendContent(html);
+    html = "";
+
+    if (ok && pages > 1) sendLogNav(page, pages);
+
+    // Cabecera de tabla
+    html += "<table><tr><th>";
+    html += L->log_col_num;  html += "</th><th>";
+    html += L->log_col_time; html += "</th><th>";
+    html += L->log_col_src;  html += "</th><th>";
+    html += L->log_col_dst;  html += "</th><th>";
+    html += L->log_col_unit; html += "</th><th>";
+    html += L->log_col_func; html += "</th><th>";
+    html += L->log_col_reg;  html += "</th><th>";
+    html += L->log_col_qty;  html += "</th><th>";
+    html += L->log_col_req;  html += "</th><th>";
+    html += L->log_col_resp; html += "</th><th>";
+    html += L->log_col_exc;  html += "</th><th>";
+    html += L->log_col_req_hex;  html += "</th><th>";
+    html += L->log_col_resp_hex; html += "</th></tr>";
+
+    // Filas (se envian cada ~1,2 KB)
+    if (!ok) {
+        html += "<tr><td colspan='13' style='text-align:center;color:#f5b8b8;'>";
+        html += L->log_mutex_err;
+        html += "</td></tr>";
+    } else if (total == 0) {
+        html += "<tr><td colspan='13' style='text-align:center;color:#666;padding:20px;'>";
+        html += L->log_no_entries;
+        html += "</td></tr>";
+    } else {
+        for (int i = 0; i < n; i++) {
+            appendLogRow(html, logPageBuf[i], total - (from + i));
+            if (html.length() > 1200) {
+                webServer.sendContent(html);
+                html = "";
+            }
+        }
+    }
+    html += "</table>";
+    webServer.sendContent(html);
+    html = "";
+
+    if (ok && pages > 1) sendLogNav(page, pages);
+
+    webServer.sendContent("</div></body></html>");
+    webServer.sendContent("");   // cierra la respuesta chunked
+}
+
+// Exportacion del log en CSV (todo el buffer, en streaming por bloques)
+void handleWebLogCsv() {
+    // Foto del estado: asi las filas no se desplazan mientras se exporta
+    int total = 0, head = 0;
+    if (xSemaphoreTake(txLogMutex, pdMS_TO_TICKS(300)) == pdTRUE) {
+        total = txLogCount;
+        head  = txLogHead;
+        xSemaphoreGive(txLogMutex);
+    }
+
+    webServer.sendHeader("Content-Disposition", "attachment; filename=modbus_log.csv");
+    webServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    webServer.send(200, "text/csv", "");
+
+    String csv;
+    csv.reserve(LOG_PER_PAGE * 330 + 200);
+    csv  = "#,Tiempo_s,Origen,Destino,UnitID,FuncCode,Registro,Cantidad,";
+    csv += "RequestOK,ResponseOK,ExcCode,BytesRequest,BytesResponse\r\n";
+
+    for (int from = 0; from < total; from += LOG_PER_PAGE) {
+        int cnt = min(LOG_PER_PAGE, total - from);
+
+        // Copiar un bloque bajo el mutex y soltarlo antes de enviar
+        if (xSemaphoreTake(txLogMutex, pdMS_TO_TICKS(300)) != pdTRUE) break;
+        for (int i = 0; i < cnt; i++) logPageBuf[i] = txLog[logIndex(head, from + i)];
+        xSemaphoreGive(txLogMutex);
+
+        for (int i = 0; i < cnt; i++) {
+            const ModbusTransaction &t = logPageBuf[i];
+
+            char fcHex[8];
+            snprintf(fcHex, sizeof(fcHex), "0x%02X", t.funcCode);
+
+            String resStatus;
+            if (!t.responseOk) resStatus = "NO_RESP";
+            else if (t.errorCode != 0) {
+                char tmp[10]; snprintf(tmp, sizeof(tmp), "EXC_0x%02X", t.errorCode);
+                resStatus = String(tmp);
+            } else resStatus = "OK";
+
+            char excHex[8];
+            if (t.errorCode) snprintf(excHex, sizeof(excHex), "0x%02X", t.errorCode);
+            else             snprintf(excHex, sizeof(excHex), "-");
+
+            csv += String(total - (from + i)) + ",";
+            csv += String(t.timestamp) + ",";
+            csv += String(t.clientIP) + ",";
+            csv += String(t.destIP)   + ":502,";
+            csv += String(t.unitID)   + ",";
+            csv += String(fcHex)      + ",";
+            csv += String(t.regAddress) + ",";
+            csv += String(t.regCount)   + ",";
+            csv += (t.requestOk ? "OK" : "MALFORMED") + String(",");
+            csv += resStatus + ",";
+            csv += String(excHex) + ",";
+            csv += "\"" + String(t.reqHex) + "\",";
+            csv += "\"" + String(t.resHex) + "\"";
+            csv += "\r\n";
+        }
+        webServer.sendContent(csv);
+        csv = "";
+    }
+    webServer.sendContent("");   // cierra la respuesta chunked
+}
+
 
 // ====================================================================
 // FUNCIONES DE BAJO NIVEL DE RED
