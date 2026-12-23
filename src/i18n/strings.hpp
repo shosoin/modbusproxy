@@ -220,25 +220,15 @@ struct LangStrings {
     const char* fw_err_no_marker;
     const char* fw_err_aborted;
 
-    // --- Diagnóstico: vigilancia de cliente + emulador V2C ---
+    // --- Diagnóstico: vigilancia de cliente ---
     const char* dbg_h3;
     const char* watch_enable;
     const char* watch_note;
     const char* watch_ip;
-    const char* emu_enable;
-    const char* emu_note;
-    const char* emu_src_unit;
-    const char* emu_src_reg;
-    const char* emu_src_note;
-    const char* emu_invert;
-    const char* emu_invert_note;
     const char* opt_off;
-    const char* opt_yes;
-    const char* opt_no;
     const char* watch_h3;
     const char* watch_off;
     const char* watch_total;
-    const char* watch_emu_state;
     const char* watch_download;
     const char* watch_clear;
     const char* watch_clear_confirm;
