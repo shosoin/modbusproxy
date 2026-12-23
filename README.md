@@ -1,4 +1,4 @@
-# 🔋 ESP32 Modbus TCP Proxy & Multiplexer for Huawei EMMA & SUN2000 (v6.3-0)
+# 🔋 ESP32 Modbus TCP Proxy & Multiplexer for Huawei EMMA & SUN2000 (v6.4-0)
 
 Este repositorio contiene el firmware de grado industrial desarrollado para **ESP32** (optimizado para conexión por cable físico mediante la pila Ethernet nativa del chip LAN8720 en placas WT32-ETH01, o mediante su antena WiFi interna). El dispositivo actúa como un **escudo de red, proxy transparente bajo demanda (On-Demand) y multiplexor de canales Modbus TCP**.
 
@@ -153,7 +153,14 @@ SERVIDORES = {
 
 ## 🚀 Historial de Versiones y Novedades
 
-### 🟢 Versión 6.3-0 (Actual)
+### 🟢 Versión 6.4-0 (Actual)
+
+* **Fuera el `v2c-huawei-dongle-emulator`:** los cargadores V2C Trydan tienen un modo de medidor **Huawei EMMA** nativo (tipo de dispositivo *Medidor* → *Huawei EMMA*, IP del proxy) que lee directamente del EMMA, sin traducciones. Se eliminan el emulador, sus opciones de `/config` y `emu_on` de `/api/status`; sus claves NVS se borran al guardar la configuración.
+* **Rollback y reinicios voluntarios:** guardar la configuración, *Reiniciar* o *Factory Reset* desde la web en los primeros 30 s de un firmware nuevo lo devolvía a la versión anterior (el reinicio llegaba antes de validarlo). Ahora un reinicio pedido desde la web valida antes el firmware: si sirve la web, funciona.
+* **Se mantienen** la vigilancia de cliente (modo debug, `/watch.csv`) y el arreglo de las plazas de cliente de la 6.3-0.
+* **V2C con EMMA, referencia:** lee del EMMA (Unit ID 0) `30354` (FV), `30358` (red, + = exportación), `30360` (batería), `31665` ×6 (potencia por fase del medidor del EMMA) y `31921` ×6 (potencia por fase de un medidor externo), y `47077` (potencia máxima de descarga de batería) del Unit ID indicado en la **dirección COM**, que debe ser el del inversor (p. ej. `6`). Con COM 0 esa lectura da excepción `0x03`.
+
+### 🔵 Versión 6.3-0
 
 * **Vigilancia de cliente (modo debug):** En `/config` → *Diagnóstico y emulación* se activa y se indica una IP (p. ej. un cargador V2C). El proxy registra todas sus peticiones: un **catálogo** con cada combinación distinta de Unit ID / función / registro / cantidad (peticiones, OK, excepciones, sin respuesta, emuladas, primera y última vez, últimos datos) y las **últimas 400 peticiones**. Se ve en *Log Modbus* y se descarga en `GET /watch.csv`; `POST /watch/clear` lo borra. Solo en RAM: se pierde al reiniciar.
 * **`v2c-huawei-dongle-emulator`:** Los cargadores V2C en modo *Huawei dongle* leen la potencia de red del contador en el registro `37113` (FC03, 2 regs, I32 W, + = exportación). Si el contador está en un **EMMA**, el inversor responde excepción `0x03`. Con el emulador activo esa lectura la contesta el proxy con el dato del EMMA (por defecto Unit ID `0`, registro `31657`, signo invertido; los tres configurables), con el Transaction ID y Unit ID del cliente. El resto del tráfico pasa igual. En el log esas respuestas salen marcadas `EMU`.
@@ -281,18 +288,14 @@ esptool.py --chip esp32 write_flash 0x0 modbusproxy-<versión>-factory.bin
 
 ---
 
-## 🔎 Diagnóstico: vigilancia de cliente y emulador V2C
+## 🔎 Diagnóstico: vigilancia de cliente
 
-Sección *Diagnóstico y emulación* de `/config`:
+En `/config` → *Diagnóstico* se activa la **vigilancia de cliente** y se indica una IP. El proxy registra todas sus peticiones:
 
-| Opción | Qué hace |
-|---|---|
-| Vigilancia de cliente + IP | Registra todas las peticiones de esa IP. Catálogo de registros pedidos y últimas 400 peticiones en *Log Modbus*; descarga en `/watch.csv`. |
-| Emulador V2C (`v2c-huawei-dongle-emulator`) | Contesta la lectura FC03 de `37113` (2 regs) con el valor del EMMA, con cualquier Unit ID. |
-| Unit ID / registro de origen | Por defecto `0` / `31657` (contador integrado del EMMA, I32 W, + = importación). Alternativa: `30358` (*feed-in power*). |
-| Invertir signo | `37113` espera + = exportación; con `31657` hay que invertir (por defecto, sí). |
+* **Catálogo:** una fila por cada combinación de Unit ID / función / registro / cantidad, con peticiones, OK, excepciones, sin respuesta, primera y última vez y últimos datos OK. Sirve para saber qué lee un equipo (ingeniería inversa) y detectar si cambia.
+* **Últimas 400 peticiones** de esa IP.
 
-Configuración del V2C: modo *Huawei dongle*, IP del proxy y la dirección COM que quieras (el emulador responde con cualquier Unit ID). El signo del EMMA no está documentado oficialmente: compruébalo con consumo o exportación clara y ajusta *Invertir signo* si hace falta.
+Se ve en *Log Modbus* y se descarga en `GET /watch.csv`; `POST /watch/clear` lo borra. Solo en RAM: se pierde al reiniciar.
 
 ---
 
@@ -305,7 +308,7 @@ La respuesta se genera concatenando buffers en memoria para eliminar el uso de l
 
 ```json
 {
-  "firmware_version": "6.3-0",
+  "firmware_version": "6.4-0",
   "uptime_seconds": 3245,
   "backend_state": "CONNECTED",
   "device_model": "SmartHEMS",
@@ -452,7 +455,7 @@ Cuando la NVS está vacía (dispositivo recién flasheado o flash borrada), `run
 
 Al entrar en Modo Setup el ESP32:
 
-1. Levanta un **punto de acceso WiFi abierto** con el nombre `modbusproxy-6.3-0` (sin contraseña).
+1. Levanta un **punto de acceso WiFi abierto** con el nombre `modbusproxy-6.4-0` (sin contraseña).
 2. Asigna la IP `192.168.1.1` a su propia interfaz.
 3. Cualquier dispositivo que se conecte a esa WiFi y abra un navegador es **redirigido automáticamente** a la página de configuración (portal cautivo — funciona igual que los WiFi de hoteles).
 4. El asistente permite configurar:
@@ -479,7 +482,7 @@ Si todavía tienes acceso a la interfaz web del proxy:
 1. Abre `http://<IP_del_proxy>/config` en el navegador.
 2. Baja hasta la sección **Zona de Peligro**.
 3. Pulsa **Factory Reset (Entrar en Modo Setup)** y confirma.
-4. El dispositivo reinicia y levanta el AP `modbusproxy-6.3-0`.
+4. El dispositivo reinicia y levanta el AP `modbusproxy-6.4-0`.
 
 ---
 

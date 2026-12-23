@@ -118,13 +118,9 @@ struct AppConfig {
     uint16_t testRegister   = 30000;         // Registro inicial
     uint16_t testRegCount   = 15;            // Número de registros
 
-    // --- Diagnóstico y emulación (ver src/client_watch.hpp) ---
+    // --- Diagnóstico: vigilancia de cliente (ver src/client_watch.hpp) ---
     bool     watchOn        = false;         // Modo debug: vigilar las peticiones de watchIP
     char     watchIP[16]    = "";            // IP del cliente vigilado (p.ej. el cargador V2C)
-    bool     emuOn          = false;         // v2c-huawei-dongle-emulator
-    uint8_t  emuSrcUnit     = 0;             // Unit ID del EMMA
-    uint16_t emuSrcReg      = 31657;         // Potencia de red del EMMA (I32, W)
-    bool     emuInvert      = true;          // 31657: + = importa; 37113 espera + = exporta
 };
 
 AppConfig cfg;
@@ -207,10 +203,6 @@ void loadConfig() {
     if (cfg.testFunc < 1 || cfg.testFunc > 127) cfg.testFunc = emma.func;
     cfg.watchOn    = prefs.getBool  ("watchOn", false);
     prefs.getString("watchIP", cfg.watchIP, sizeof(cfg.watchIP));
-    cfg.emuOn      = prefs.getBool  ("emuOn",   false);
-    cfg.emuSrcUnit = prefs.getUChar ("emuUnit", 0);
-    cfg.emuSrcReg  = prefs.getUShort("emuReg",  31657);
-    cfg.emuInvert  = prefs.getBool  ("emuInv",  true);
     prefs.end();
     i18nInit(cfg.lang);
 }
@@ -233,10 +225,8 @@ void saveConfig() {
     saveTargetConfig(prefs);
     prefs.putBool  ("watchOn",    cfg.watchOn);
     prefs.putString("watchIP",    cfg.watchIP);
-    prefs.putBool  ("emuOn",      cfg.emuOn);
-    prefs.putUChar ("emuUnit",    cfg.emuSrcUnit);
-    prefs.putUShort("emuReg",     cfg.emuSrcReg);
-    prefs.putBool  ("emuInv",     cfg.emuInvert);
+    // Claves del emulador de la 6.3-0 (quitado en la 6.4-0)
+    prefs.remove("emuOn"); prefs.remove("emuUnit"); prefs.remove("emuReg"); prefs.remove("emuInv");
     prefs.putBool("runSetup", false);
     prefs.end();
 }
@@ -260,7 +250,7 @@ const uint32_t RECONNECT_DELAY = 100;   // ms mínimos entre reconexiones al bac
 
 // Versión del firmware: cambiar SOLO aquí. La leen también el CI (nombre de
 // la Release) y pre_upload.py.
-#define FW_VERSION "6.3-0"
+#define FW_VERSION "6.4-0"
 const String FIRMWARE_VERSION = FW_VERSION;
 
 // Marca del proyecto incrustada en el binario. La pestaña Firmware la busca
@@ -310,7 +300,6 @@ struct ModbusTransaction {
     uint8_t  errorCode;      // 0 = sin error; otro = código excepción Modbus
     char     reqHex[80];     // Bytes hex de la request completa
     char     resHex[80];     // Bytes hex de la response completa
-    bool     emulated;       // Respuesta generada por el emulador (no reenviada)
     uint8_t  resDataLen;     // Bytes de datos de una respuesta FC01..04 (máx. 8 guardados)
     uint8_t  resData[8];     // Primeros bytes de datos (para la vigilancia de cliente)
 };
@@ -802,6 +791,7 @@ void handleReboot() {
     html += L->reboot_redirect;
     html += F("</p></body></html>");
     webServer.send(200, "text/html", html);
+    markFirmwareValid();   // reinicio voluntario: no debe disparar el rollback
     delay(1000);
     ESP.restart();
 }
@@ -859,6 +849,7 @@ void handleFactoryReset() {
     html += "</p></body></html>";
 
     webServer.send(200, "text/html", html);
+    markFirmwareValid();   // reinicio voluntario: no debe disparar el rollback
     delay(1500);
     ESP.restart();
 }
@@ -881,7 +872,7 @@ String htmlEscape(const char* s) {
     return out;
 }
 
-// Vigilancia de cliente (modo debug) + v2c-huawei-dongle-emulator
+// Vigilancia de cliente (modo debug)
 #include "client_watch.hpp"
 
 void handleWebConfig() {
@@ -1020,7 +1011,7 @@ void handleWebConfig() {
     // ---- SECCIÓN: DISPOSITIVO DESTINO / TEST DE ARRANQUE ----
     appendTargetConfigForm(html, "");
 
-    // ---- SECCIÓN: DIAGNÓSTICO Y EMULACIÓN ----
+    // ---- SECCIÓN: DIAGNÓSTICO ----
     appendWatchConfigForm(html);
 
     // ---- SECCIÓN: RED ESTÁTICA ----
@@ -1224,6 +1215,7 @@ void handleWebConfigSave() {
     html += L->cfg_saved_redirect;
     html += "</p></body></html>";
     webServer.send(200, "text/html", html);
+    markFirmwareValid();   // reinicio voluntario: no debe disparar el rollback
 
     delay(1500); // Tiempo para que el navegador reciba la respuesta
     ESP.restart();
@@ -1405,7 +1397,6 @@ void handleApiStatus() {
     json += "\"watch_on\":" + String(cfg.watchOn ? "true" : "false") + ",";
     json += "\"watch_ip\":\"" + String(cfg.watchIP) + "\",";
     json += "\"watch_total\":" + String(watchTotal) + ",";
-    json += "\"emu_on\":" + String(cfg.emuOn ? "true" : "false") + ",";
     json += "\"debug_attempts\":" + String(emmaDebugAttempts) + ",";
     json += "\"debug_stage\":\"" + emmaDebugStage + "\",";
     json += "\"debug_error\":\"" + emmaDebugError + "\"";
@@ -1530,7 +1521,6 @@ void handleWebLog() {
                 } else {
                     resBadge = "<span class='badge-ok'>OK</span>";
                 }
-                if (t.emulated) resBadge += " <span class='badge-warn'>EMU</span>";
 
                 String excStr;
                 if (t.errorCode != 0) {
@@ -1588,7 +1578,6 @@ void handleWebLogCsv() {
                 char tmp[10]; snprintf(tmp, sizeof(tmp), "EXC_0x%02X", t.errorCode);
                 resStatus = String(tmp);
             } else resStatus = "OK";
-            if (t.emulated) resStatus = "EMU_" + resStatus;
 
             char excHex[8];
             if (t.errorCode) snprintf(excHex, sizeof(excHex), "0x%02X", t.errorCode);
@@ -1920,10 +1909,7 @@ void taskModbusProxy(void *parameter) {
                                         }
                                     }
 
-                                    if (backendClient.connected() && emuMatches(pdu, pduLen)) {
-                                        // ---- v2c-huawei-dongle-emulator: responde el proxy ----
-                                        emuServe(clients[i], mbap, txEntry);
-                                    } else if (backendClient.connected()) {
+                                    if (backendClient.connected()) {
                                         // ---- ENVIO AL BACKEND: trama atómica completa ----
                                         backendClient.write(totalReq, totalReqLen);
                                         
