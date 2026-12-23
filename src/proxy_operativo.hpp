@@ -117,6 +117,14 @@ struct AppConfig {
     uint8_t  testFunc       = 0x03;          // Código de función (1..127)
     uint16_t testRegister   = 30000;         // Registro inicial
     uint16_t testRegCount   = 15;            // Número de registros
+
+    // --- Diagnóstico y emulación (ver src/client_watch.hpp) ---
+    bool     watchOn        = false;         // Modo debug: vigilar las peticiones de watchIP
+    char     watchIP[16]    = "";            // IP del cliente vigilado (p.ej. el cargador V2C)
+    bool     emuOn          = false;         // v2c-huawei-dongle-emulator
+    uint8_t  emuSrcUnit     = 0;             // Unit ID del EMMA
+    uint16_t emuSrcReg      = 31657;         // Potencia de red del EMMA (I32, W)
+    bool     emuInvert      = true;          // 31657: + = importa; 37113 espera + = exporta
 };
 
 AppConfig cfg;
@@ -197,6 +205,12 @@ void loadConfig() {
     cfg.testRegCount  = prefs.getUShort("tstCnt",  emma.count);
     if (cfg.targetProfile >= TARGET_PROFILE_COUNT) cfg.targetProfile = TARGET_EMMA;
     if (cfg.testFunc < 1 || cfg.testFunc > 127) cfg.testFunc = emma.func;
+    cfg.watchOn    = prefs.getBool  ("watchOn", false);
+    prefs.getString("watchIP", cfg.watchIP, sizeof(cfg.watchIP));
+    cfg.emuOn      = prefs.getBool  ("emuOn",   false);
+    cfg.emuSrcUnit = prefs.getUChar ("emuUnit", 0);
+    cfg.emuSrcReg  = prefs.getUShort("emuReg",  31657);
+    cfg.emuInvert  = prefs.getBool  ("emuInv",  true);
     prefs.end();
     i18nInit(cfg.lang);
 }
@@ -217,6 +231,12 @@ void saveConfig() {
     prefs.putString("otaPass",    cfg.otaPassword);
     prefs.putString("lang",       cfg.lang);
     saveTargetConfig(prefs);
+    prefs.putBool  ("watchOn",    cfg.watchOn);
+    prefs.putString("watchIP",    cfg.watchIP);
+    prefs.putBool  ("emuOn",      cfg.emuOn);
+    prefs.putUChar ("emuUnit",    cfg.emuSrcUnit);
+    prefs.putUShort("emuReg",     cfg.emuSrcReg);
+    prefs.putBool  ("emuInv",     cfg.emuInvert);
     prefs.putBool("runSetup", false);
     prefs.end();
 }
@@ -240,7 +260,7 @@ const uint32_t RECONNECT_DELAY = 100;   // ms mínimos entre reconexiones al bac
 
 // Versión del firmware: cambiar SOLO aquí. La leen también el CI (nombre de
 // la Release) y pre_upload.py.
-#define FW_VERSION "6.2-0"
+#define FW_VERSION "6.3-0"
 const String FIRMWARE_VERSION = FW_VERSION;
 
 // Marca del proyecto incrustada en el binario. La pestaña Firmware la busca
@@ -290,6 +310,9 @@ struct ModbusTransaction {
     uint8_t  errorCode;      // 0 = sin error; otro = código excepción Modbus
     char     reqHex[80];     // Bytes hex de la request completa
     char     resHex[80];     // Bytes hex de la response completa
+    bool     emulated;       // Respuesta generada por el emulador (no reenviada)
+    uint8_t  resDataLen;     // Bytes de datos de una respuesta FC01..04 (máx. 8 guardados)
+    uint8_t  resData[8];     // Primeros bytes de datos (para la vigilancia de cliente)
 };
 
 const int MAX_TX_LOG = 200;
@@ -331,6 +354,12 @@ WebServer webServer(80);
 
 const int MAX_CLIENTS = 4;
 WiFiClient clients[MAX_CLIENTS];
+// Última actividad (millis) de cada plaza. Un cliente que desaparece sin
+// cerrar el TCP (p.ej. al reiniciarse) deja su socket "conectado" para
+// siempre; sin esto ocupa la plaza indefinidamente.
+uint32_t clientLastActivity[MAX_CLIENTS] = {0};
+const uint32_t CLIENT_IDLE_TIMEOUT_MS = 300000;  // Cerrar plazas sin peticiones en 5 min
+const uint32_t CLIENT_EVICT_IDLE_MS   = 30000;   // Con todo lleno, expulsar al más inactivo si lleva >30 s
 WiFiClient backendClient;
 SemaphoreHandle_t backendMutex;
 uint32_t lastBackendConnectAttempt = 0; 
@@ -385,6 +414,9 @@ void handleWebFirmware();
 void handleFirmwareUpload();
 void handleFirmwareUploadDone();
 String buildNavBar(const String &activePage);
+void handleWatchCsv();
+void handleWatchClear();
+extern SemaphoreHandle_t watchMutex;
 
 // ====================================================================
 // SUBSECCIÓN "TEST TARGET" — compartida por /config y Setup.
@@ -629,6 +661,8 @@ void setup() {
     webServer.on("/api/status",     handleApiStatus);
     webServer.on("/log",            handleWebLog);
     webServer.on("/log.csv",        handleWebLogCsv);
+    webServer.on("/watch.csv",      HTTP_GET,  handleWatchCsv);
+    webServer.on("/watch/clear",    HTTP_POST, handleWatchClear);
     webServer.on("/config",         HTTP_GET,  handleWebConfig);
     webServer.on("/config/save",    HTTP_POST, handleWebConfigSave);
     webServer.on("/factory-reset",  HTTP_POST, handleFactoryReset);
@@ -640,6 +674,7 @@ void setup() {
 
     backendMutex = xSemaphoreCreateMutex();
     txLogMutex   = xSemaphoreCreateMutex();
+    watchMutex   = xSemaphoreCreateMutex();
 
     // ----------------------------------------------------------
     // VOLCADO DE INFORMACIÓN DE RED POR PUERTO SERIE AL ARRANQUE
@@ -846,6 +881,9 @@ String htmlEscape(const char* s) {
     return out;
 }
 
+// Vigilancia de cliente (modo debug) + v2c-huawei-dongle-emulator
+#include "client_watch.hpp"
+
 void handleWebConfig() {
     String html = "<!DOCTYPE html><html lang='";
     html += L->html_lang;
@@ -981,6 +1019,9 @@ void handleWebConfig() {
 
     // ---- SECCIÓN: DISPOSITIVO DESTINO / TEST DE ARRANQUE ----
     appendTargetConfigForm(html, "");
+
+    // ---- SECCIÓN: DIAGNÓSTICO Y EMULACIÓN ----
+    appendWatchConfigForm(html);
 
     // ---- SECCIÓN: RED ESTÁTICA ----
     html += "<h3>";
@@ -1138,6 +1179,7 @@ void handleWebConfigSave() {
     if (port > 0 && port <= 65535) cfg.modbusPort = (uint16_t)port;
 
     readTargetConfigArgs(webServer);
+    readWatchConfigArgs(webServer);
 
     val = webServer.arg("localIP"); val.trim();
     if (val.length() > 0) strncpy(cfg.localIP, val.c_str(), sizeof(cfg.localIP) - 1);
@@ -1359,6 +1401,11 @@ void handleApiStatus() {
     json += "\"test_reg_count\":" + String(cfg.testRegCount) + ",";
     json += "\"active_clients\":" + String(activeSockets) + ",";
     json += "\"max_clients\":" + String(MAX_CLIENTS) + ",";
+    json += "\"free_heap\":" + String(ESP.getFreeHeap()) + ",";
+    json += "\"watch_on\":" + String(cfg.watchOn ? "true" : "false") + ",";
+    json += "\"watch_ip\":\"" + String(cfg.watchIP) + "\",";
+    json += "\"watch_total\":" + String(watchTotal) + ",";
+    json += "\"emu_on\":" + String(cfg.emuOn ? "true" : "false") + ",";
     json += "\"debug_attempts\":" + String(emmaDebugAttempts) + ",";
     json += "\"debug_stage\":\"" + emmaDebugStage + "\",";
     json += "\"debug_error\":\"" + emmaDebugError + "\"";
@@ -1406,6 +1453,8 @@ void handleWebLog() {
     html += "<div class='wrap'><h1>";
     html += L->log_h1;
     html += "</h1>";
+
+    appendWatchSection(html);
 
     // Toolbar
     html += "<div class='toolbar'>";
@@ -1481,6 +1530,7 @@ void handleWebLog() {
                 } else {
                     resBadge = "<span class='badge-ok'>OK</span>";
                 }
+                if (t.emulated) resBadge += " <span class='badge-warn'>EMU</span>";
 
                 String excStr;
                 if (t.errorCode != 0) {
@@ -1538,6 +1588,7 @@ void handleWebLogCsv() {
                 char tmp[10]; snprintf(tmp, sizeof(tmp), "EXC_0x%02X", t.errorCode);
                 resStatus = String(tmp);
             } else resStatus = "OK";
+            if (t.emulated) resStatus = "EMU_" + resStatus;
 
             char excHex[8];
             if (t.errorCode) snprintf(excHex, sizeof(excHex), "0x%02X", t.errorCode);
@@ -1778,22 +1829,42 @@ void taskModbusProxy(void *parameter) {
         // 1. Aceptar nuevos clientes entrantes (Home Assistant)
         if (proxyServer.hasClient()) {
             WiFiClient newClient = proxyServer.available();
-            bool slotFound = false;
+            int slot = -1;
             for (int i = 0; i < MAX_CLIENTS; i++) {
-                if (!clients[i] || !clients[i].connected()) { 
-                    clients[i] = newClient; 
-                    updateClientStats(newClient.remoteIP()); 
-                    slotFound = true; 
-                    break; 
-                }
+                if (!clients[i] || !clients[i].connected()) { slot = i; break; }
             }
-            if (!slotFound) newClient.stop();
+            if (slot < 0) {
+                // Todo lleno: liberar la plaza más inactiva si lleva bastante sin hablar
+                uint32_t maxIdle = 0;
+                for (int i = 0; i < MAX_CLIENTS; i++) {
+                    uint32_t idle = millis() - clientLastActivity[i];
+                    if (idle > maxIdle) { maxIdle = idle; slot = i; }
+                }
+                if (maxIdle > CLIENT_EVICT_IDLE_MS) clients[slot].stop();
+                else slot = -1;
+            }
+            if (slot >= 0) {
+                clients[slot] = newClient;
+                clientLastActivity[slot] = millis();
+                updateClientStats(newClient.remoteIP());
+            } else {
+                newClient.stop();
+            }
+        }
+
+        // 1b. Cerrar plazas inactivas (clientes desaparecidos sin cerrar el TCP)
+        for (int i = 0; i < MAX_CLIENTS; i++) {
+            if (clients[i] && clients[i].connected()
+                && millis() - clientLastActivity[i] > CLIENT_IDLE_TIMEOUT_MS) {
+                clients[i].stop();
+            }
         }
 
         // 2. Enrutador Modbus - Anti-fragmentación bidireccional + Log de transacciones
         for (int i = 0; i < MAX_CLIENTS; i++) {
             if (clients[i] && clients[i].connected()) {
                 if (clients[i].available() >= 7) { 
+                    clientLastActivity[i] = millis();
 
                     // ---- REQUEST: leer MBAP completo (7 bytes) ----
                     uint8_t mbap[7];
@@ -1849,7 +1920,10 @@ void taskModbusProxy(void *parameter) {
                                         }
                                     }
 
-                                    if (backendClient.connected()) {
+                                    if (backendClient.connected() && emuMatches(pdu, pduLen)) {
+                                        // ---- v2c-huawei-dongle-emulator: responde el proxy ----
+                                        emuServe(clients[i], mbap, txEntry);
+                                    } else if (backendClient.connected()) {
                                         // ---- ENVIO AL BACKEND: trama atómica completa ----
                                         backendClient.write(totalReq, totalReqLen);
                                         
@@ -1870,6 +1944,11 @@ void taskModbusProxy(void *parameter) {
                                                     // Detectar excepción Modbus (bit 7 del funcCode activo)
                                                     if (resPduLen >= 2 && (resPdu[0] & 0x80)) {
                                                         txEntry.errorCode = resPdu[1];
+                                                    } else if (resPduLen >= 2 && resPdu[0] >= 0x01 && resPdu[0] <= 0x04) {
+                                                        uint8_t n = resPdu[1];
+                                                        if (n > resPduLen - 2) n = resPduLen - 2;
+                                                        txEntry.resDataLen = n > 8 ? 8 : n;
+                                                        memcpy(txEntry.resData, resPdu + 2, txEntry.resDataLen);
                                                     }
 
                                                     // Ensamblar trama respuesta completa (atómica)
@@ -1921,8 +2000,9 @@ void taskModbusProxy(void *parameter) {
                         txEntry.requestOk = false;
                     }
 
-                    // Registrar transacción en el log circular
+                    // Registrar transacción en el log circular (+ vigilancia de cliente)
                     logTransaction(txEntry);
+                    watchRecord(txEntry);
                 }
             }
         }
